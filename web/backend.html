@@ -102,7 +102,7 @@ let S = null, W = 0, H = 0;
 const pos = new Map(), born = new Map();
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
-const BADGE = {'connected':['keep','CONNECTED'], 'already known':['reinforce','KNOWN'], 'no link':['discard','NO LINK'], 'digested':['reinforce','DIGESTED'], 'read':['reinforce','READ'], 'skipped':['discard','SKIPPED']};
+const BADGE = {'connected':['keep','CONNECTED'], 'already known':['reinforce','KNOWN'], 'no link':['discard','NO LINK'], 'digested':['reinforce','DIGESTED'], 'read':['reinforce','READ'], 'skipped':['discard','SKIPPED'], 'expanded':['reinforce','WIDENED']};
 
 function resize() { const r = cv.parentElement.getBoundingClientRect(), d = devicePixelRatio || 1;
   W = r.width; H = r.height; cv.width = W * d; cv.height = H * d; ctx.setTransform(d,0,0,d,0,0); }
@@ -118,7 +118,7 @@ function render() {
   const byId = new Map(nodes.map(n => [n.id, n]));
   const steps = (sub.steps || []).map((t, i) => `<div class="step on">${i + 1} · ${esc(t)}</div>`).join('');
   const came = (sub.shown || []).filter(i => byId.has(i)).map(i => esc(byId.get(i).text)).join('<br>');
-  const label = {thinking:'Comparing', digesting:'Reading what was said', reading:'Looking up on Wikipedia', done:'Just compared'}[sub.phase];
+  const label = {thinking:'Comparing', digesting:'Reading what was said', reading:'Looking up on Wikipedia', expanding:'Widening this note', done:'Just compared'}[sub.phase];
   $('train').innerHTML = sub.goal ? `<div class="box"><small>${label || ''}</small>${esc(sub.goal)}${sub.outcome ? `<small>Result: ${esc(sub.outcome)}</small>` : ''}</div>${steps}${came ? `<div class="box"><small>With</small>${came}</div>` : ''}` : '<div class="sub">Resting.</div>';
   $('clearmem').disabled = S.responding;
   const verb = {searching:'Searching memory', replying:'Answering now', reviewing:'Checking connections now'}[main.phase] || 'Last message';

@@ -144,6 +144,72 @@ class TestConnecting(unittest.TestCase):
         self.assertFalse(sub.think_once())
 
 
+class TestWidening(unittest.TestCase):
+    def embedder(self, links):
+        links.embedder = SimpleNamespace(embed=lambda texts: [[1.0, 0.0]] * len(texts))
+
+    def test_a_note_is_widened_with_concepts_once(self):
+        state, links, sub = setup()
+        self.embedder(links)
+        n = note(state, "Khushi is from Italy", vec=[1.0, 0.0])
+        sub.llm = SimpleNamespace(ask_json=lambda *a, **k: ({"concepts": ["Italy", "pizza", " "]}, 5))
+        self.assertIs(sub.next_to_expand(), n)
+        sub.expand(n)
+        self.assertEqual(n.meta["concepts"], ["Italy", "pizza"])
+        self.assertIn("xvec", n.meta)
+        self.assertIsNone(sub.next_to_expand())
+        self.assertEqual(state.thoughts[-1]["outcome"], "expanded")
+
+    def test_a_garbled_reply_is_not_retried_and_the_plain_meaning_still_counts(self):
+        state, links, sub = setup()
+        self.embedder(links)
+        n = note(state, "Khushi is from Italy", vec=[1.0, 0.0])
+        sub.llm = SimpleNamespace(ask_json=lambda *a, **k: (None, 0))
+        sub.expand(n)
+        self.assertTrue(n.meta["expanded"])
+        self.assertNotIn("xvec", n.meta)
+        self.assertIsNone(sub.next_to_expand())
+
+    def test_notes_with_no_shared_words_meet_through_their_concepts(self):
+        state, links, _ = setup()
+        a = note(state, "Khushi is from Italy", vec=[1.0, 0.0], xvec=[0.6, 0.8])
+        b = note(state, "Abhishek likes pizza", vec=[0.0, 1.0], xvec=[0.8, 0.6])
+        plain = note(state, "Abhishek likes pizza too", vec=[0.0, 1.0])
+        from stillair.links import _best_meaning
+        self.assertGreater(_best_meaning(a, b), 0.15)
+        unrelated = note(state, "Dentist on Friday", vec=[1.0, 0.0])
+        self.assertEqual(_best_meaning(unrelated, plain), 0.0)
+
+    def test_the_better_of_plain_and_widened_meaning_is_used(self):
+        from stillair.links import _best_meaning
+        state, _, _ = setup()
+        a = note(state, "x", vec=[1.0, 0.0], xvec=[0.0, 1.0])
+        b = note(state, "y", vec=[1.0, 0.0], xvec=[0.0, 1.0])
+        self.assertEqual(_best_meaning(a, b), 1.0)
+
+    def test_a_pair_is_not_final_until_both_notes_are_widened(self):
+        state, links, _ = setup()
+        links.embedder = SimpleNamespace(embed=lambda t: [])
+        a, b = note(state, "aa", vec=[1.0, 0.0]), note(state, "bb", vec=[0.0, 1.0])
+        links.relation(a, b)
+        self.assertEqual(links._relations, {})
+        a.meta["expanded"] = b.meta["expanded"] = True
+        links.relation(a, b)
+        self.assertEqual(len(links._relations), 1)
+
+    def test_widening_comes_before_comparing(self):
+        state, links, sub = setup()
+        self.embedder(links)
+        note(state, "dentist friday", vec=[1.0, 0.0])
+        note(state, "wedding friday", vec=[1.0, 0.0])
+        calls = []
+        sub.llm = SimpleNamespace(ask_json=lambda prompt, *a, **k: calls.append("concepts" if "concepts:" in prompt else "compare") or ({"concepts": ["x"]} if "concepts:" in prompt else {"connected": False, "connection": ""}, 5))
+        for _ in range(4):
+            sub.think_once()
+        self.assertEqual(calls[:2], ["concepts", "concepts"])
+        self.assertEqual(calls[2], "compare")
+
+
 class TestWikipedia(unittest.TestCase):
     def stub(self, sub, log):
         def search(q, skip):

@@ -107,7 +107,7 @@ const $ = id => document.getElementById(id);
 let S = null, waiting = false, pendingText = null;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
 const post = (path, body) => fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
-const CLS = {'connected':'ok', 'already known':'no', 'no link':'no', 'digested':'warn', 'read':'warn', 'skipped':'no'};
+const CLS = {'connected':'ok', 'already known':'no', 'no link':'no', 'digested':'warn', 'read':'warn', 'skipped':'no', 'expanded':'warn'};
 
 function renderTurns() {
   const box = $('turns'), atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 40;

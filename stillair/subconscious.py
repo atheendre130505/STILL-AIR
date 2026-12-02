@@ -3,7 +3,8 @@
 It has three plain jobs, done in this order:
 1. Digest: pull lasting notes, and the topics mentioned, out of what was said.
 2. Read: look up those topics on Wikipedia, so reading is always about the chat.
-3. Connect: the maths picks the closest two memories not yet compared, and the small model
+3. Widen: the small model lists what each note is tied to ("from Italy" gets Italian food, culture...), so notes with no shared words can still meet.
+4. Connect: the maths picks the closest two memories not yet compared, and the small model
    says whether they really connect.
 
 Nothing is random. Every memory comes from the chat or from Wikipedia on a topic from the chat.
@@ -34,6 +35,13 @@ CONNECT = {
     "required": ["connected", "connection"],
     "additionalProperties": False,
 }
+CONCEPTS = {
+    "type": "object",
+    "properties": {"concepts": {"type": "array", "items": {"type": "string"}}},
+    "required": ["concepts"],
+    "additionalProperties": False,
+}
+MAX_CONCEPTS = 8
 SYSTEM = "You keep notes about a person and notice how they fit together. Be concrete. Reply with JSON only."
 MAX_DIGEST_TRIES = 2
 MIN_OWN_WORDS = 0.5
@@ -162,6 +170,32 @@ class Subconscious:
             self.state.log_thought(f"Looked up: {topic}", "", reading["title"], "read", 0)
             self.state.save()
 
+    # ---- widening each note, so "from Italy" and "likes pizza" can meet ------
+    def next_to_expand(self) -> Optional[Node]:
+        if self.links.embedder is None:
+            return None
+        return next((n for n in self.mem.readable() if n.kind == "fact" and "vec" in n.meta and not n.meta.get("expanded")), None)
+
+    def expand(self, node: Node) -> None:
+        """The small model lists what a note is closely tied to. The note's meaning is then also measured with those added."""
+        with self.state.lock:
+            self.state.sub_activity = {"phase": "expanding", "goal": node.text, "steps": [], "shown": []}
+        d, used = self.llm.ask_json(
+            f"Note: {node.text}\n\nconcepts: {MAX_CONCEPTS} short words or phrases for what this note is about or closely tied to in "
+            "everyday life: the category, the place or culture, related objects, activities and needs. Single words are fine.",
+            CONCEPTS, 120,
+        )
+        words = [str(c).strip() for c in (d or {}).get("concepts") or [] if str(c).strip()][:MAX_CONCEPTS]
+        vector = self.links.embed_one(f"{node.text}. Related: {', '.join(words)}") if words else None
+        with self.state.lock:
+            if node.id not in self.mem.nodes:
+                return
+            if vector:
+                node.meta["xvec"], node.meta["concepts"] = vector, words
+            node.meta["expanded"] = True  # a garbled reply is not retried: the plain meaning still counts
+            self.state.log_thought(node.text, "", ", ".join(words) or "nothing added", "expanded", used)
+            self.state.save()
+
     # ---- 3. connecting: the maths picks, the small model judges --------------
     def next_pair(self) -> Optional[tuple]:
         """The two most related memories not yet compared. At least one is always the person's own words."""
@@ -224,6 +258,11 @@ class Subconscious:
             return True
         if self.outside is not None and self.state.topics:
             self.read_next()
+            return True
+        with self.state.lock:
+            unwidened = self.next_to_expand()
+        if unwidened is not None:
+            self.expand(unwidened)
             return True
         with self.state.lock:
             pair = self.next_pair()

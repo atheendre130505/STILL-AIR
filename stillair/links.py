@@ -47,6 +47,18 @@ def _meaning(a, b) -> float:
     return max(0.0, (cosine(a, b) - MEANING_FLOOR) / (1.0 - MEANING_FLOOR))
 
 
+def _ready(node: Node) -> bool:
+    """A note's score is final once it has its meaning vector and has been given its related concepts."""
+    return "vec" in node.meta and (node.kind != "fact" or bool(node.meta.get("expanded")))
+
+
+def _best_meaning(a: Node, b: Node) -> float:
+    """Plain meaning, or meaning once each note is widened with the concepts the small model wrote for it. Whichever is higher."""
+    plain = _meaning(a.meta.get("vec"), b.meta.get("vec"))
+    widened = _meaning(a.meta.get("xvec") or a.meta.get("vec"), b.meta.get("xvec") or b.meta.get("vec"))
+    return max(plain, widened)
+
+
 class Links:
     def __init__(self, state: SharedState, embedder=None):
         self.state, self.mem, self.embedder = state, state.mem, embedder
@@ -71,10 +83,10 @@ class Links:
         reasons = {
             "link": 1.0 if a.id in b.parents or b.id in a.parents else 0.0,
             "words": self._words(a, b),
-            "meaning": _meaning(a.meta.get("vec"), b.meta.get("vec")),
+            "meaning": _best_meaning(a, b),
         }
         kind = max(reasons, key=reasons.get)
-        if self.embedder is None or ("vec" in a.meta and "vec" in b.meta):
+        if self.embedder is None or (_ready(a) and _ready(b)):
             self._relations[pair] = (kind, reasons[kind])
         return kind, reasons[kind]
 
@@ -120,7 +132,7 @@ class Links:
             scored = []
             for n in usable:
                 vector = self.mem.word_vector(n)
-                score = max(sum(x * vector.get(t, 0.0) for t, x in words.items()), _meaning(query, n.meta.get("vec")))
+                score = max(sum(x * vector.get(t, 0.0) for t, x in words.items()), _meaning(query, n.meta.get("vec")), _meaning(query, n.meta.get("xvec")))
                 if score > 0:
                     scored.append((score * n.strength, n))
             scored.sort(key=lambda p: -p[0])
@@ -171,7 +183,7 @@ class Links:
         """The links worth drawing: each memory's few strongest. Cached until memory changes."""
         with self.state.lock:
             nodes = self.mem.readable()
-            key = (tuple(n.id for n in nodes), sum("vec" in n.meta for n in nodes))
+            key = (tuple(n.id for n in nodes), sum("vec" in n.meta for n in nodes), sum("xvec" in n.meta for n in nodes))
             if key == self._drawn_key:
                 return self._drawn
             chosen = {}
